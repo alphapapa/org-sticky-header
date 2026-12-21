@@ -51,6 +51,8 @@
 
 ;;;; Variables
 
+(defvar org-indent-indentation-per-level)
+
 (defvar org-sticky-header-old-hlf nil
   "Value of the header line when entering org-sticky-header mode.")
 
@@ -142,44 +144,48 @@ is enabled."
   "Return string of Org heading or outline path for display in header line."
   (org-with-wide-buffer
    (goto-char (window-start))
-   (if (org-before-first-heading-p)
+   (if (or (org-before-first-heading-p)
+           (and (not org-sticky-header-always-show-header)
+                (org-at-heading-p)))
        ""
-     (progn
-       ;; No non-header lines above top displayed header
-       (when (or org-sticky-header-always-show-header
-                 (not (org-at-heading-p)))
-         ;; Header should be shown
-         (when (fboundp 'org-inlinetask-in-task-p)
-           ;; Skip inline tasks
-           (while (and (org-back-to-heading)
-                       (org-inlinetask-in-task-p))
-             (forward-line -1)))
-         (cond
-          ;; TODO: Update minimum Emacs version and use `pcase'.
-          ((null org-sticky-header-full-path)
-           (concat (org-sticky-header--get-prefix)
-                   (org-sticky-header--heading-string)))
-          ((eq org-sticky-header-full-path 'full)
-           (concat (org-sticky-header--get-prefix)
-                   (mapconcat 'identity
-                              (nreverse
-                               (save-excursion
-                                 (cl-loop collect (org-sticky-header--heading-string)
-                                          while (org-up-heading-safe))))
-                              org-sticky-header-outline-path-separator)))
-          ((eq org-sticky-header-full-path 'reversed)
-           (let ((s (concat
-                     (org-sticky-header--get-prefix)
-                     (mapconcat 'identity
-                                (save-excursion
-                                  (cl-loop collect (org-sticky-header--heading-string)
-                                           while (org-up-heading-safe)))
-                                org-sticky-header-outline-path-reversed-separator))))
-             (if (> (string-width s) (window-width))
-                 (concat (substring s 0 (- (window-width) 2))
-                         "..")
-               s)))
-          (t "")))))))
+     ;; Header should be shown
+     (when (fboundp 'org-inlinetask-in-task-p)
+       ;; Skip inline tasks
+       (while (and (org-back-to-heading)
+                   (org-inlinetask-in-task-p))
+         (forward-line -1)))
+     (cond
+      ;; TODO: Update minimum Emacs version and use `pcase'.
+      ((null org-sticky-header-full-path)
+       (concat (org-sticky-header--get-prefix)
+               (org-sticky-header--heading-string)))
+      ((eq org-sticky-header-full-path 'full)
+       (concat (org-sticky-header--get-prefix)
+               (mapconcat 'identity
+                          (nreverse
+                           (save-excursion
+                             (cl-loop collect (org-sticky-header--heading-string)
+                                      while (org-up-heading-safe))))
+                          org-sticky-header-outline-path-separator)))
+      ((eq org-sticky-header-full-path 'reversed)
+       (let ((s (concat
+                 (org-sticky-header--get-prefix)
+                 (mapconcat 'identity
+                            (save-excursion
+                              (cl-loop collect (org-sticky-header--heading-string)
+                                       while (org-up-heading-safe)))
+                            org-sticky-header-outline-path-reversed-separator)))
+             (width (window-width)))
+         (if (> (string-width s) width)
+             (truncate-string-to-width s width nil nil (when (>= width 2) ".."))
+           s)))
+      (t "")))))
+
+(defun org-sticky-header--level-face (level)
+  "Return Org level face for headline LEVEL."
+  (if org-cycle-level-faces
+      (nth (% (1- level) org-n-level-faces) org-level-faces)
+    (nth (1- (min level org-n-level-faces)) org-level-faces)))
 
 (defun org-sticky-header--heading-string ()
   "Return string for heading at point.
@@ -189,14 +195,18 @@ According to `org-sticky-header' options."
          (level (nth 0 components))
          (keyword (nth 2 components))
          (priority (nth 3 components))
-         (heading (org-link-display-format (nth 4 components)))
-         (face (nth (1- level) org-level-faces)))
+         (heading (org-link-display-format (or (nth 4 components) "")))
+         (face (org-sticky-header--level-face level)))
     (concat
      (when (and org-sticky-header-show-keyword keyword)
        (concat (propertize keyword 'face (org-get-todo-face keyword))
                " "))
      (when (and org-sticky-header-show-priority priority)
-       (concat (propertize (concat "[#" (char-to-string priority) "]")
+       (concat (propertize (concat "[#"
+                                   (if (fboundp 'org-priority-to-string)
+                                       (org-priority-to-string priority)
+                                     (char-to-string priority))
+                                   "]")
                            'face 'org-priority)
                " "))
      (propertize heading 'face face))))
@@ -221,10 +231,7 @@ This will do the right thing both with and without `org-indent-mode'."
 		      0)
 		    level -1)))
 	 (prefix (concat (make-string npre (if indent-mode ?\ ?*)) org-sticky-header-heading-star " ")))
-    (org-add-props prefix nil 'face
-		   (if org-cycle-level-faces
-		       (setq org-f (nth (% (1- level) org-n-level-faces) org-level-faces))
-		     (setq org-f (nth (1- (min level org-n-level-faces)) org-level-faces))))))
+    (org-add-props prefix nil 'face (org-sticky-header--level-face level))))
 
 ;;;; Minor mode
 
