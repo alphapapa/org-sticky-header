@@ -66,14 +66,16 @@
     map)
   "Keymap used in header line.")
 
+(defconst org-sticky-header--align-prefix
+  (propertize " " 'display '((space :align-to 0)))
+  "Alignment prefix for the header line.")
+
+(defconst org-sticky-header--header-line-value
+  (list org-sticky-header--align-prefix 'org-sticky-header-stickyline)
+  "Constant header-line construct referencing `org-sticky-header-stickyline'.")
+
 (defconst org-sticky-header-header-line-format
-  '(:eval (progn
-            (setq org-sticky-header-stickyline
-                  (propertize (org-sticky-header--fetch-stickyline)
-                              'keymap org-sticky-header-keymap))
-            (list
-             (propertize " " 'display '((space :align-to 0)))
-             'org-sticky-header-stickyline)))
+  '(:eval (org-sticky-header--header-line))
   "The header line format used by stickyfunc mode.")
 
 (defgroup org-sticky-header nil
@@ -131,6 +133,76 @@ is enabled."
   :type 'boolean)
 
 ;;;; Functions
+
+(defun org-sticky-header--header-line ()
+  "Return header-line construct for the selected window.
+Memoizes the formatted sticky line in a window parameter unless
+`org-sticky-header-prefix' is a custom function."
+  (let ((prefix org-sticky-header-prefix))
+    (if (or (eq prefix #'org-sticky-header--indent-prefix)
+            (stringp prefix)
+            (null prefix))
+        (let* ((win (selected-window))
+               (buf (current-buffer))
+               (wstart (window-start win))
+               (tick (buffer-chars-modified-tick))
+               (wwidth (window-width win))
+               (indent-mode
+                (and (bound-and-true-p org-indent-mode)
+                     (if (boundp 'org-indent-indentation-per-level)
+                         org-indent-indentation-per-level
+                       t)))
+               (full-path org-sticky-header-full-path)
+               (always-show org-sticky-header-always-show-header)
+               (show-kw org-sticky-header-show-keyword)
+               (show-pri org-sticky-header-show-priority)
+               (heading-star org-sticky-header-heading-star)
+               (sep (cond ((eq full-path 'full)
+                           org-sticky-header-outline-path-separator)
+                          ((eq full-path 'reversed)
+                           org-sticky-header-outline-path-reversed-separator)))
+               (cache (window-parameter win 'org-sticky-header--cache)))
+          (if (and cache
+                   (eq (aref cache 0) buf)
+                   (eql (aref cache 1) wstart)
+                   (eql (aref cache 2) tick)
+                   (eql (aref cache 3) wwidth)
+                   (eql (aref cache 4) indent-mode)
+                   (eq (aref cache 5) full-path)
+                   (eq (aref cache 6) always-show)
+                   (eq (aref cache 7) show-kw)
+                   (eq (aref cache 8) show-pri)
+                   (equal (aref cache 9) prefix)
+                   (equal (aref cache 10) heading-star)
+                   (equal (aref cache 11) sep))
+              (setq org-sticky-header-stickyline (aref cache 12))
+            (let ((line (propertize (org-sticky-header--fetch-stickyline)
+                                    'keymap org-sticky-header-keymap)))
+              (if cache
+                  (progn
+                    (aset cache 0 buf)
+                    (aset cache 1 wstart)
+                    (aset cache 2 tick)
+                    (aset cache 3 wwidth)
+                    (aset cache 4 indent-mode)
+                    (aset cache 5 full-path)
+                    (aset cache 6 always-show)
+                    (aset cache 7 show-kw)
+                    (aset cache 8 show-pri)
+                    (aset cache 9 prefix)
+                    (aset cache 10 heading-star)
+                    (aset cache 11 sep)
+                    (aset cache 12 line))
+                (set-window-parameter
+                 win 'org-sticky-header--cache
+                 (vector buf wstart tick wwidth indent-mode full-path
+                         always-show show-kw show-pri prefix heading-star
+                         sep line)))
+              (setq org-sticky-header-stickyline line))))
+      (setq org-sticky-header-stickyline
+            (propertize (org-sticky-header--fetch-stickyline)
+                        'keymap org-sticky-header-keymap))))
+  org-sticky-header--header-line-value)
 
 (defun org-sticky-header-goto-heading (event)
   "Go to heading displayed in sticky header (for click event EVENT)."
@@ -257,7 +329,9 @@ Return non-nil if the minor mode is enabled."
       (kill-local-variable 'header-line-format)
       (when (local-variable-p 'org-sticky-header-old-hlf (current-buffer))
         (setq header-line-format org-sticky-header-old-hlf)
-        (kill-local-variable 'org-sticky-header-old-hlf)))))
+        (kill-local-variable 'org-sticky-header-old-hlf)))
+    (dolist (win (get-buffer-window-list nil nil t))
+      (set-window-parameter win 'org-sticky-header--cache nil))))
 
 (provide 'org-sticky-header)
 
